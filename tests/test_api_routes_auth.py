@@ -27,7 +27,7 @@ class TestAuthStart:
         client = TestClient(app)
 
         with patch("yamii.api.routes.auth.get_settings") as mock_settings:
-            mock_settings.return_value.api_host = "https://yamii.example.com"
+            mock_settings.return_value.frontend_url = "https://yamix.example.com"
 
             response = client.post(
                 "/v1/auth/start",
@@ -50,7 +50,7 @@ class TestAuthStart:
         client = TestClient(app)
 
         with patch("yamii.api.routes.auth.get_settings") as mock_settings:
-            mock_settings.return_value.api_host = "https://yamii.example.com"
+            mock_settings.return_value.frontend_url = "https://yamix.example.com"
 
             response = client.post(
                 "/v1/auth/start",
@@ -61,6 +61,85 @@ class TestAuthStart:
             data = response.json()
             # 末尾スラッシュが削除されている
             assert "misskey.io//miauth" not in data["auth_url"]
+
+    def test_start_auth_callback_points_to_frontend(self):
+        """MiAuth の callback はフロントエンドの /auth/callback を指す"""
+        from urllib.parse import parse_qs, urlsplit
+
+        from fastapi import FastAPI
+
+        app = FastAPI()
+        app.include_router(router)
+        client = TestClient(app)
+
+        with patch("yamii.api.routes.auth.get_settings") as mock_settings:
+            mock_settings.return_value.frontend_url = "https://yamix.example.com/"
+
+            response = client.post(
+                "/v1/auth/start",
+                json={"instance_url": "https://misskey.io"},
+            )
+
+            assert response.status_code == 200
+            query = parse_qs(urlsplit(response.json()["auth_url"]).query)
+            assert query["callback"] == ["https://yamix.example.com/auth/callback"]
+
+    @pytest.mark.parametrize(
+        "instance_url",
+        [
+            "http://misskey.io",
+            "https://localhost",
+            "https://127.0.0.1",
+            "https://[::1]",
+            "https://misskey",
+            "https://misskey.io/path",
+            "https://misskey.io/?q=1",
+            "https://user@misskey.io",
+            "not a url",
+        ],
+    )
+    def test_start_auth_rejects_invalid_instance_url(self, instance_url):
+        """https 以外・IP・localhost・パス付きの instance_url は拒否"""
+        from fastapi import FastAPI
+
+        app = FastAPI()
+        app.include_router(router)
+        client = TestClient(app)
+
+        with patch("yamii.api.routes.auth.get_settings") as mock_settings:
+            mock_settings.return_value.frontend_url = "https://yamix.example.com"
+
+            response = client.post(
+                "/v1/auth/start",
+                json={"instance_url": instance_url},
+            )
+
+            assert response.status_code == 400
+
+    def test_start_auth_cleans_up_expired_pending(self):
+        """認証開始時に期限切れの保留セッションが掃除される"""
+        from fastapi import FastAPI
+
+        app = FastAPI()
+        app.include_router(router)
+        client = TestClient(app)
+
+        _pending_auth["expired-session"] = {
+            "instance_url": "https://misskey.io",
+            "created_at": datetime.now() - timedelta(minutes=11),
+        }
+
+        with patch("yamii.api.routes.auth.get_settings") as mock_settings:
+            mock_settings.return_value.frontend_url = "https://yamix.example.com"
+
+            response = client.post(
+                "/v1/auth/start",
+                json={"instance_url": "https://misskey.io"},
+            )
+
+            assert response.status_code == 200
+            assert "expired-session" not in _pending_auth
+            assert response.json()["session_id"] in _pending_auth
 
 
 class TestAuthCallback:
@@ -94,6 +173,30 @@ class TestAuthCallback:
 
         assert response.status_code == 400
         assert "Invalid or expired session" in response.json()["detail"]
+
+    @pytest.mark.asyncio
+    async def test_callback_expired_session(self):
+        """期限切れの保留セッションはエラー"""
+        from fastapi import FastAPI
+
+        app = FastAPI()
+        app.include_router(router)
+        client = TestClient(app)
+
+        session_id = "expired-session-id"
+        _pending_auth[session_id] = {
+            "instance_url": "https://misskey.io",
+            "created_at": datetime.now() - timedelta(minutes=11),
+        }
+
+        response = client.post(
+            "/v1/auth/callback",
+            json={"session_id": session_id},
+        )
+
+        assert response.status_code == 400
+        assert "Invalid or expired session" in response.json()["detail"]
+        assert session_id not in _pending_auth
 
     @pytest.mark.asyncio
     async def test_callback_success(self):
