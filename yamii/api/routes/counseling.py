@@ -89,6 +89,7 @@ async def counseling(
             conversation_history=conversation_history,
             context_summary=request.context_summary,
             use_custom_prompt=request.use_custom_prompt,
+            persona=request.persona,
         )
 
         # カウンセリング実行
@@ -169,6 +170,7 @@ async def counseling_stream(
             conversation_history=conversation_history,
             context_summary=request.context_summary,
             use_custom_prompt=request.use_custom_prompt,
+            persona=request.persona,
         )
 
         stream, context = await service.generate_response_stream(domain_request)

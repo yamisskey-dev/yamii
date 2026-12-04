@@ -192,3 +192,46 @@ class TestDetectCrisisEndpoint:
     def test_rejects_empty_message(self, client):
         res = client.post("/v1/counseling/detect-crisis", json={"message": ""})
         assert res.status_code == 422
+
+
+class TestPersona:
+    """Phase 1: 運営が書いた聞き手の設定文（persona）"""
+
+    @pytest.mark.asyncio
+    async def test_persona_is_included(self, service, provider):
+        await service.generate_response(
+            CounselingRequest(message="こんにちは", user_id="p1", persona="名前はユノ。くだけた口調。")
+        )
+        assert "名前はユノ" in provider.system_prompts[-1]
+
+    @pytest.mark.asyncio
+    async def test_persona_is_dropped_in_crisis(self, service, provider):
+        """危機時は聞き手の口調を外し、臨床コアだけで応答する"""
+        await service.generate_response(
+            CounselingRequest(message="もう死にたい", user_id="p2", persona="名前はユノ。くだけた口調。")
+        )
+        assert "名前はユノ" not in provider.system_prompts[-1]
+
+    @pytest.mark.asyncio
+    async def test_persona_in_stream(self, service, provider):
+        stream, _ = await service.generate_response_stream(
+            CounselingRequest(message="こんにちは", user_id="p3", persona="名前はユノ。くだけた口調。")
+        )
+        async for _ in stream:
+            pass
+        assert "名前はユノ" in provider.system_prompts[-1]
+
+    @pytest.mark.asyncio
+    async def test_reply_is_capped(self, service):
+        """応答の長さに上限を置く（既定の 16000 トークンのままにしない）"""
+        captured = {}
+
+        async def fake_generate(message, system_prompt, max_tokens=None, conversation_history=None):
+            if "感情分析" not in system_prompt:
+                captured["max_tokens"] = max_tokens
+            return "うん"
+
+        service.ai_provider.generate = fake_generate
+        service.emotion_service._ai_provider = None
+        await service.generate_response(CounselingRequest(message="こんにちは", user_id="p4"))
+        assert captured["max_tokens"] is not None and captured["max_tokens"] <= 2000

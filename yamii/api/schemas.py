@@ -41,6 +41,9 @@ class CounselingRequest(BaseModel):
         True,
         description="False のときカスタムプロンプトを使わない（他人のセッションへの回答、モデレーション、危機時）",
     )
+    persona: str | None = Field(
+        None, max_length=2000, description="運営が書いた聞き手の設定文（名前・人柄・口調）"
+    )
 
 
 class DetectCrisisRequest(BaseModel):
