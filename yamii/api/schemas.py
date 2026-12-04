@@ -37,6 +37,36 @@ class CounselingRequest(BaseModel):
     context_summary: str | None = Field(
         None, max_length=4000, description="過去の相談内容のローリング要約"
     )
+    use_custom_prompt: bool = Field(
+        True,
+        description="False のときカスタムプロンプトを使わない（他人のセッションへの回答、モデレーション、危機時）",
+    )
+    custom_prompt: str | None = Field(
+        None,
+        max_length=2000,
+        description="利用者が書いた設定文。渡されたら保存済みのカスタムプロンプトより優先する",
+    )
+    persona: str | None = Field(
+        None, max_length=2000, description="運営が書いた聞き手の設定文（名前・人柄・口調）"
+    )
+    closing_turn: bool = Field(
+        False, description="今日最後の返事（問いかけで終わらせず区切る）"
+    )
+
+
+class DetectCrisisRequest(BaseModel):
+    """危機検出リクエスト（応答は生成しない）"""
+
+    message: str = Field(..., min_length=1, max_length=10000)
+    recent_user_messages: list[str] = Field(
+        default_factory=list, max_length=10, description="直近の本人の発話（古い順）"
+    )
+
+
+class DetectCrisisResponse(BaseModel):
+    """危機検出レスポンス"""
+
+    is_crisis: bool
 
 
 class EmotionAnalysisResponse(BaseModel):
@@ -109,6 +139,17 @@ class SummarizeContextRequest(BaseModel):
     )
     messages: list[ConversationMessage] = Field(
         ..., min_length=1, max_length=40, description="要約対象の会話メッセージ"
+    )
+
+
+class SummarizeDayRequest(BaseModel):
+    """今日のまとめリクエスト"""
+
+    messages: list[ConversationMessage] = Field(
+        ..., min_length=1, max_length=100, description="今日の会話（危機と判定された発話は除いて渡す）"
+    )
+    persona: str | None = Field(
+        None, max_length=2000, description="運営が書いた聞き手の設定文（口調に使う）"
     )
 
 
