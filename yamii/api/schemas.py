@@ -37,6 +37,25 @@ class CounselingRequest(BaseModel):
     context_summary: str | None = Field(
         None, max_length=4000, description="過去の相談内容のローリング要約"
     )
+    use_custom_prompt: bool = Field(
+        True,
+        description="False のときカスタムプロンプトを使わない（他人のセッションへの回答、モデレーション、危機時）",
+    )
+
+
+class DetectCrisisRequest(BaseModel):
+    """危機検出リクエスト（応答は生成しない）"""
+
+    message: str = Field(..., min_length=1, max_length=10000)
+    recent_user_messages: list[str] = Field(
+        default_factory=list, max_length=10, description="直近の本人の発話（古い順）"
+    )
+
+
+class DetectCrisisResponse(BaseModel):
+    """危機検出レスポンス"""
+
+    is_crisis: bool
 
 
 class EmotionAnalysisResponse(BaseModel):

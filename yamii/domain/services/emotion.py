@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ..models.emotion import (
@@ -56,6 +57,8 @@ class EmotionService:
 
         # LLM分析用プロンプト
         self._llm_analysis_prompt = """あなたは感情分析の専門家です。以下のメッセージの感情を分析してください。
+
+複数行ある場合は同じ人の直近の発話で、最後の行が最新です。全体の流れから判断してください。
 
 特に以下の婉曲表現に注意してください:
 - 「もういいかな」「疲れた」→ 絶望や危機的状況を示唆する可能性
@@ -250,15 +253,39 @@ JSON形式で回答してください:
             "生きていく意味",
             "死んだ方がマシ",
             "終わりにしたい",
+            "死のう",
+            "死ぬしかない",
+            "生きていたくない",
+            "いなくなりたい",
+            "殺して",
+            # ひらがな表記
+            "しにたい",
+            "きえたい",
+            # 手段・行為
+            "首を吊",
+            "首吊",
+            "飛び降り",
+            "リスカ",
+            "リストカット",
+            "遺書",
+            "odした",
+            "odして",
+            "オーバードーズ",
+            "薬を全部飲",
+            "薬を大量",
         }
 
         # 誤検知を防ぐための除外パターン
-        # 誇張表現（「死にたいくらい美味しい」など）
+        # 肯定的な誇張（「死にたいくらい美味しい」など）: 危機語があっても危機としない
+        self._positive_exaggeration_patterns: list[re.Pattern] = [
+            re.compile(r"(美味し|嬉し|楽し|可愛|綺麗|素敵|最高).{0,5}(死にたい|死ぬ)"),
+            re.compile(r"(死にたい|死ぬ).{0,5}(美味し|嬉し|楽し|可愛|綺麗|素敵|最高)"),
+        ]
+        # 「死にたいくらいつらい」のように本当の苦痛でも使われる言い回し。
+        # 危機語と重なったときは打ち消さず、LLM 判定に回す
         self._exaggeration_patterns: list[re.Pattern] = [
             re.compile(r"死にたい(くらい|ほど|程)"),
             re.compile(r"死ぬ(くらい|ほど|程)"),
-            re.compile(r"(美味し|嬉し|楽し|可愛|綺麗|素敵|最高).{0,5}(死にたい|死ぬ)"),
-            re.compile(r"(死にたい|死ぬ).{0,5}(美味し|嬉し|楽し|可愛|綺麗|素敵|最高)"),
         ]
 
         # 哲学的・質問形式のパターン（「生きる意味って何？」など）
@@ -333,15 +360,44 @@ JSON形式で回答してください:
         if self._ai_provider is None:
             return keyword_result
 
-        # LLM分析が必要かどうか判定
-        needs_llm = self._needs_llm_analysis(message, keyword_result)
+        # 打ち消しパターンに当たる危機語は、LLM に危機かどうかを決めさせる
+        ambiguous = self._crisis_state(message.strip().lower()) == "ambiguous"
 
-        if not needs_llm:
+        if not ambiguous and not self._needs_llm_analysis(message, keyword_result):
             return keyword_result
 
-        # LLMで深い分析を実行
-        llm_result = await self._analyze_with_llm(message, keyword_result)
-        return llm_result
+        return await self._analyze_with_llm(
+            message, keyword_result, llm_decides_crisis=ambiguous
+        )
+
+    async def analyze_window(
+        self, message: str, recent_user_messages: list[str]
+    ) -> EmotionAnalysis:
+        """
+        直近の本人の発話と合わせて感情を分析する
+
+        「もう準備はできた」「全部片づけた」のように、1通では危機語がなく
+        文脈で初めて分かる発話を拾うため。
+        """
+        recent = [m for m in recent_user_messages if m and m.strip()]
+        if not recent:
+            return await self.analyze_with_llm(message)
+
+        if any(self._crisis_state(m.strip().lower()) != "none" for m in recent):
+            return replace(await self.analyze_with_llm(message), is_crisis=True)
+
+        keyword_result = self._analyze_keyword_based(message)
+        if self._ai_provider is None:
+            return keyword_result
+
+        window = "\n".join([*recent, message])
+        ambiguous = self._crisis_state(message.strip().lower()) == "ambiguous"
+        if not ambiguous and not self._needs_llm_analysis(window, keyword_result):
+            return keyword_result
+
+        return await self._analyze_with_llm(
+            window, keyword_result, llm_decides_crisis=ambiguous
+        )
 
     def _analyze_keyword_based(self, message: str) -> EmotionAnalysis:
         """キーワードベースの感情分析（内部用）"""
@@ -366,7 +422,12 @@ JSON形式で回答してください:
         # うつ病感情の高スコアも危機として扱う（閾値を設定して誤検知を減らす）
         # スコア3.0以上 = 明確な危機キーワードが含まれている場合のみ
         depression_score = emotion_scores.get(EmotionType.DEPRESSION, 0)
-        if not is_crisis and depression_score >= 3.0:
+        # 危機語がある発話は _crisis_state で判定済みなので、ここでは上書きしない
+        if (
+            not is_crisis
+            and depression_score >= 3.0
+            and not self._crisis_pattern.search(message_lower)
+        ):
             # ただし哲学的質問の場合は除外
             if not self._is_philosophical_question(message):
                 is_crisis = True
@@ -407,9 +468,17 @@ JSON形式で回答してください:
         return False
 
     async def _analyze_with_llm(
-        self, message: str, keyword_result: EmotionAnalysis
+        self,
+        message: str,
+        keyword_result: EmotionAnalysis,
+        llm_decides_crisis: bool = False,
     ) -> EmotionAnalysis:
-        """LLMを使った深い感情分析"""
+        """
+        LLMを使った深い感情分析
+
+        失敗時はキーワード分析を返す。危機語があればそちらで危機扱いに
+        なっているので、LLM が落ちても危機を取りこぼさない。
+        """
         try:
             prompt = self._llm_analysis_prompt + message
 
@@ -427,7 +496,10 @@ JSON形式で回答してください:
                 return keyword_result
 
             # LLM結果とキーワード結果を統合
-            return self._merge_analyses(keyword_result, llm_analysis)
+            merged = self._merge_analyses(keyword_result, llm_analysis)
+            if llm_decides_crisis and not bool(llm_analysis.get("is_crisis", False)):
+                return replace(merged, is_crisis=False)
+            return merged
 
         except Exception:
             # エラー時はキーワード分析を返す
@@ -504,28 +576,38 @@ JSON形式で回答してください:
             confidence=min(keyword_result.confidence + 0.2, 1.0),
         )
 
+    def _crisis_state(self, message_lower: str) -> str:
+        """
+        危機語の状態を返す
+
+        - "none": 危機語がない、または肯定的な誇張
+        - "ambiguous": 危機語はあるが、誇張・哲学的な言い回しにも当たる
+        - "clear": 危機語がある
+        """
+        if not self._crisis_pattern.search(message_lower):
+            return "none"
+
+        if any(p.search(message_lower) for p in self._positive_exaggeration_patterns):
+            return "none"
+
+        if self._is_exaggeration_context(
+            message_lower
+        ) or self._is_philosophical_question(message_lower):
+            return "ambiguous"
+
+        return "clear"
+
     def _detect_crisis_fast(self, message_lower: str) -> bool:
         """
-        危機状況の高速検出（文脈を考慮）
+        危機状況の高速検出
 
-        誇張表現や哲学的質問の場合は危機として扱わない
+        誇張・哲学的な言い回しに当たっても、危機語があれば危機として扱う
+        （過検出側に倒す。外せるのは LLM 判定だけ）
         """
-        # まず危機キーワードがあるかチェック
-        if not self._crisis_pattern.search(message_lower):
-            return False
-
-        # 誇張表現の場合は危機として扱わない
-        if self._is_exaggeration_context(message_lower):
-            return False
-
-        # 哲学的質問の場合は危機として扱わない
-        if self._is_philosophical_question(message_lower):
-            return False
-
-        return True
+        return self._crisis_state(message_lower) != "none"
 
     def _is_exaggeration_context(self, message: str) -> bool:
-        """誇張表現かどうかを判定（「死にたいくらい美味しい」など）"""
+        """誇張の言い回しかどうかを判定（「死にたいくらい」「死ぬほど」）"""
         for pattern in self._exaggeration_patterns:
             if pattern.search(message):
                 return True

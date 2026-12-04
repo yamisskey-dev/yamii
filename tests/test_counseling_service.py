@@ -11,7 +11,6 @@ CounselingService のテスト
 import pytest
 
 from yamii.domain.models.emotion import EmotionType
-from yamii.domain.models.relationship import RelationshipPhase
 from yamii.domain.models.user import UserState
 from yamii.domain.ports.ai_port import ChatMessage, IAIProvider
 from yamii.domain.ports.storage_port import IStorage
@@ -244,29 +243,6 @@ class TestCounselingService:
         assert isinstance(response.follow_up_questions, list)
 
     @pytest.mark.asyncio
-    async def test_generate_response_existing_user(self, service, mock_storage):
-        """既存ユーザーへの応答生成"""
-        # 既存ユーザーを作成
-        existing_user = UserState(
-            user_id="existing_user",
-            phase=RelationshipPhase.FAMILIAR,
-            total_interactions=25,
-            trust_score=0.5,
-        )
-        await mock_storage.save_user(existing_user)
-
-        request = CounselingRequest(
-            message="また話したくなりました",
-            user_id="existing_user",
-        )
-
-        await service.generate_response(request)
-
-        # ユーザー状態が更新されている
-        updated_user = await mock_storage.load_user("existing_user")
-        assert updated_user.total_interactions == 26
-
-    @pytest.mark.asyncio
     async def test_crisis_detection(self, service):
         """危機検出が正しく動作する"""
         request = CounselingRequest(
@@ -282,78 +258,6 @@ class TestCounselingService:
         # Note: EmotionService の実装によっては is_crisis が True にならない可能性あり
 
     @pytest.mark.asyncio
-    async def test_user_state_update(self, service, mock_storage):
-        """ユーザー状態が正しく更新される"""
-        request = CounselingRequest(
-            message="仕事のストレスがたまっています",
-            user_id="update_test_user",
-            user_name="テストユーザー",
-        )
-
-        await service.generate_response(request)
-
-        user = await mock_storage.load_user("update_test_user")
-
-        assert user is not None
-        assert user.total_interactions == 1
-        assert user.display_name == "テストユーザー"
-        assert "career" in user.known_topics
-
-    @pytest.mark.asyncio
-    async def test_phase_transition(self, service, mock_storage):
-        """フェーズ遷移が正しく動作する"""
-        # 初期ユーザーを作成（STRANGER フェーズ）
-        user = UserState(
-            user_id="phase_test_user",
-            phase=RelationshipPhase.STRANGER,
-            total_interactions=4,  # 次で5回になり遷移条件を満たす
-            trust_score=0.2,
-        )
-        await mock_storage.save_user(user)
-
-        # 複数回の対話をシミュレート
-        for i in range(3):
-            request = CounselingRequest(
-                message=f"テストメッセージ {i}",
-                user_id="phase_test_user",
-            )
-            await service.generate_response(request)
-
-        updated_user = await mock_storage.load_user("phase_test_user")
-
-        # インタラクション数が増加
-        assert updated_user.total_interactions >= 7
-        # フェーズが進んでいる可能性（信頼スコアに依存）
-        assert updated_user.phase in [
-            RelationshipPhase.STRANGER,
-            RelationshipPhase.ACQUAINTANCE,
-        ]
-
-    @pytest.mark.asyncio
-    async def test_personalization_learning(self, service, mock_storage):
-        """パーソナライゼーション学習が動作する"""
-        user = UserState(
-            user_id="personalization_user",
-            likes_empathy=0.5,
-            likes_advice=0.5,
-        )
-        await mock_storage.save_user(user)
-
-        # 感情的なメッセージを送信
-        request = CounselingRequest(
-            message="本当に辛くて泣きたい気持ちです",
-            user_id="personalization_user",
-        )
-
-        await service.generate_response(request)
-
-        updated_user = await mock_storage.load_user("personalization_user")
-
-        # 共感志向が学習されている（感情強度が高い場合）
-        # Note: 実際の値は EmotionService の分析結果に依存
-        assert updated_user.confidence_score >= 0.0
-
-    @pytest.mark.asyncio
     async def test_crisis_detection_in_response(self, service, mock_storage):
         """危機検出時のレスポンス確認"""
         # 危機的なメッセージ
@@ -366,11 +270,6 @@ class TestCounselingService:
 
         # 危機対応のadvice_typeが返される
         assert response.advice_type == "crisis_support"
-
-        # ユーザー状態が保存されている
-        user = await mock_storage.load_user("crisis_followup_user")
-        assert user is not None
-        assert user.total_interactions == 1
 
 
 # === 統合テスト ===
@@ -417,11 +316,6 @@ class TestCounselingServiceIntegration:
             )
         )
         assert response3.response is not None
-
-        # 4. ユーザー状態確認
-        user = await service.storage.load_user(user_id)
-        assert user.total_interactions == 3
-        assert "career" in user.known_topics
 
 
 # === 会話メモリ（コンテキスト要約）テスト ===
@@ -531,9 +425,6 @@ class TestEdgeCases:
             )
             response = await service.generate_response(request)
             assert response.response is not None
-
-        user = await service.storage.load_user(user_id)
-        assert user.total_interactions == 10
 
 
 # === EmotionService LLM併用テスト ===

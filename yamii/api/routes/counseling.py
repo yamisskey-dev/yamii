@@ -18,11 +18,14 @@ from ...domain.services.counseling import (
 from ...domain.services.counseling import (
     CounselingService,
 )
+from ...domain.services.emotion import EmotionService
 from ..auth import verify_api_key
-from ..dependencies import get_counseling_service
+from ..dependencies import get_counseling_service, get_emotion_service
 from ..schemas import (
     CounselingRequest,
     CounselingResponse,
+    DetectCrisisRequest,
+    DetectCrisisResponse,
     EmotionAnalysisResponse,
 )
 
@@ -40,6 +43,22 @@ CRISIS_RESOURCES = [
     "よりそいホットライン: 0120-279-338",
     "こころの健康相談統一ダイヤル: 0570-064-556",
 ]
+
+
+@router.post("/detect-crisis", response_model=DetectCrisisResponse)
+async def detect_crisis(
+    request: DetectCrisisRequest,
+    emotion_service: EmotionService = Depends(get_emotion_service),
+) -> DetectCrisisResponse:
+    """
+    危機検出だけを行う（応答は生成しない）
+
+    人間同士のやりとりなど、AI 応答を伴わない発話の判定に使う。
+    """
+    analysis = await emotion_service.analyze_window(
+        request.message, request.recent_user_messages
+    )
+    return DetectCrisisResponse(is_crisis=analysis.is_crisis)
 
 
 @router.post("", response_model=CounselingResponse)
@@ -69,6 +88,7 @@ async def counseling(
             user_name=request.user_name,
             conversation_history=conversation_history,
             context_summary=request.context_summary,
+            use_custom_prompt=request.use_custom_prompt,
         )
 
         # カウンセリング実行
@@ -148,6 +168,7 @@ async def counseling_stream(
             user_name=request.user_name,
             conversation_history=conversation_history,
             context_summary=request.context_summary,
+            use_custom_prompt=request.use_custom_prompt,
         )
 
         stream, context = await service.generate_response_stream(domain_request)
@@ -156,9 +177,6 @@ async def counseling_stream(
             try:
                 async for chunk in stream:
                     yield f"data: {json.dumps({'chunk': chunk}, ensure_ascii=False)}\n\n"
-
-                # ストリーム完了後にユーザー状態を更新
-                await service.finalize_stream(context)
 
                 # メタデータを最終イベントとして送信
                 crisis_resources = CRISIS_RESOURCES if context.is_crisis else None
