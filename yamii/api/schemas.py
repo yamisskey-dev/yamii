@@ -44,6 +44,9 @@ class CounselingRequest(BaseModel):
     persona: str | None = Field(
         None, max_length=2000, description="運営が書いた聞き手の設定文（名前・人柄・口調）"
     )
+    closing_turn: bool = Field(
+        False, description="今日最後の返事（問いかけで終わらせず区切る）"
+    )
 
 
 class DetectCrisisRequest(BaseModel):
@@ -131,6 +134,17 @@ class SummarizeContextRequest(BaseModel):
     )
     messages: list[ConversationMessage] = Field(
         ..., min_length=1, max_length=40, description="要約対象の会話メッセージ"
+    )
+
+
+class SummarizeDayRequest(BaseModel):
+    """今日のまとめリクエスト"""
+
+    messages: list[ConversationMessage] = Field(
+        ..., min_length=1, max_length=100, description="今日の会話（危機と判定された発話は除いて渡す）"
+    )
+    persona: str | None = Field(
+        None, max_length=2000, description="運営が書いた聞き手の設定文（口調に使う）"
     )
 
 

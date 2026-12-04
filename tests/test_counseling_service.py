@@ -359,7 +359,7 @@ class TestContextSummary:
         )
 
         assert ai.last_system_prompt is not None
-        assert "これまでの相談の経緯" in ai.last_system_prompt
+        assert "これまでに聞いた話" in ai.last_system_prompt
         assert "転職について悩んでおり" in ai.last_system_prompt
 
     @pytest.mark.asyncio
@@ -373,7 +373,7 @@ class TestContextSummary:
         )
 
         assert ai.last_system_prompt is not None
-        assert "これまでの相談の経緯" not in ai.last_system_prompt
+        assert "これまでに聞いた話" not in ai.last_system_prompt
 
 
 # === エッジケーステスト ===
