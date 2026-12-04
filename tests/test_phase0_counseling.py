@@ -235,3 +235,50 @@ class TestPersona:
         service.emotion_service._ai_provider = None
         await service.generate_response(CounselingRequest(message="こんにちは", user_id="p4"))
         assert captured["max_tokens"] is not None and captured["max_tokens"] <= 2000
+
+
+class TestCustomPromptInRequest:
+    """設定文を呼び出し側（Yamix の暗号化 DB）から受け取る（#12 5 章の 1）"""
+
+    @pytest.mark.asyncio
+    async def test_request_custom_prompt_is_used_without_stored_profile(self, service, provider):
+        await service.generate_response(
+            CounselingRequest(message="こんにちは", user_id="c1", custom_prompt="名前: ミケ")
+        )
+        prompt = provider.system_prompts[-1]
+        assert "<user_settings>\n名前: ミケ\n</user_settings>" in prompt
+
+    @pytest.mark.asyncio
+    async def test_request_custom_prompt_wins_over_stored(self, service, storage, provider):
+        await storage.save_user(UserState(user_id="c2", explicit_profile="関西弁で話して"))
+        await service.generate_response(
+            CounselingRequest(message="こんにちは", user_id="c2", custom_prompt="名前: ミケ")
+        )
+        prompt = provider.system_prompts[-1]
+        assert "名前: ミケ" in prompt
+        assert "関西弁で話して" not in prompt
+
+    @pytest.mark.asyncio
+    async def test_request_custom_prompt_is_dropped_in_crisis(self, service, provider):
+        await service.generate_response(
+            CounselingRequest(message="もう死にたい", user_id="c3", custom_prompt="名前: ミケ")
+        )
+        assert "名前: ミケ" not in provider.system_prompts[-1]
+
+    @pytest.mark.asyncio
+    async def test_request_custom_prompt_respects_use_flag(self, service, provider):
+        await service.generate_response(
+            CounselingRequest(
+                message="こんにちは", user_id="c4", custom_prompt="名前: ミケ", use_custom_prompt=False
+            )
+        )
+        assert "名前: ミケ" not in provider.system_prompts[-1]
+
+    @pytest.mark.asyncio
+    async def test_request_custom_prompt_in_stream(self, service, provider):
+        stream, _ = await service.generate_response_stream(
+            CounselingRequest(message="こんにちは", user_id="c5", custom_prompt="名前: ミケ")
+        )
+        async for _ in stream:
+            pass
+        assert "名前: ミケ" in provider.system_prompts[-1]

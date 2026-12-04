@@ -41,6 +41,11 @@ class CounselingRequest(BaseModel):
         True,
         description="False のときカスタムプロンプトを使わない（他人のセッションへの回答、モデレーション、危機時）",
     )
+    custom_prompt: str | None = Field(
+        None,
+        max_length=2000,
+        description="利用者が書いた設定文。渡されたら保存済みのカスタムプロンプトより優先する",
+    )
     persona: str | None = Field(
         None, max_length=2000, description="運営が書いた聞き手の設定文（名前・人柄・口調）"
     )

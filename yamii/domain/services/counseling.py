@@ -81,6 +81,8 @@ class CounselingRequest:
     # False のときカスタムプロンプトを載せない
     # （他人のセッションへの回答、モデレーション、危機時）
     use_custom_prompt: bool = True
+    # 利用者が書いた設定文。渡されたら、保存済みのもの（explicit_profile）より優先する
+    custom_prompt: str | None = None
     # 運営が書いた聞き手の設定文（名前・人柄・口調）。呼び出し側が明示して渡す
     persona: str | None = None
     # 今日最後の返事（1 日の上限に達する回）
@@ -440,6 +442,8 @@ class CounselingService:
             user = UserState(user_id=request.user_id)
         if request.user_name:
             user.display_name = request.user_name
+        if request.custom_prompt is not None:
+            user.explicit_profile = request.custom_prompt
         return user
 
     @staticmethod

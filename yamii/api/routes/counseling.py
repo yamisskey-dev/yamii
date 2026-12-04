@@ -89,6 +89,7 @@ async def counseling(
             conversation_history=conversation_history,
             context_summary=request.context_summary,
             use_custom_prompt=request.use_custom_prompt,
+            custom_prompt=request.custom_prompt,
             persona=request.persona,
             closing_turn=request.closing_turn,
         )
@@ -171,6 +172,7 @@ async def counseling_stream(
             conversation_history=conversation_history,
             context_summary=request.context_summary,
             use_custom_prompt=request.use_custom_prompt,
+            custom_prompt=request.custom_prompt,
             persona=request.persona,
             closing_turn=request.closing_turn,
         )
